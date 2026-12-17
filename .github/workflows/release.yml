@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/couch_panel/manifest.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Resolve version
+        id: version
+        run: |
+          version="$(jq -r .version custom_components/couch_panel/manifest.json)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::Invalid SemVer $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v7.2.0
+        if: steps.version.outputs.exists == 'false'
+        with:
+          node-version: 24
+          cache: npm
+      - name: Build release archive
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          npm ci
+          npx vitest run --root frontend
+          npm run build -- --zip
+          sha256sum dist/couch_panel.zip | tee dist/couch_panel.zip.sha256
+      - name: Publish release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          prerelease=""
+          [[ "$VERSION" == *-* ]] && prerelease="--prerelease"
+          gh release create "v$VERSION" dist/couch_panel.zip dist/couch_panel.zip.sha256 \
+            --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes $prerelease
+      - name: Summary
+        if: always()
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          EXISTS: ${{ steps.version.outputs.exists }}
+        run: |
+          if [[ "$EXISTS" == "true" ]]; then
+            line="v$VERSION already released; nothing to publish."
+          elif [[ -f dist/couch_panel.zip ]]; then
+            line="Published v$VERSION: couch_panel.zip $(stat -c %s dist/couch_panel.zip) B, sha256 $(cut -c1-16 dist/couch_panel.zip.sha256)"
+          else
+            line="Release of v$VERSION did not complete."
+          fi
+          printf '## Couch Panel release\n\n%s\n' "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Couch Panel release::$line"

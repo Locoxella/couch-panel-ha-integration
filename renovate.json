@@ -1,0 +1,9 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":semanticCommits", "helpers:pinGitHubActionDigestsToSemver"],
+  "packageRules": [
+    { "matchManagers": ["npm"], "groupName": "npm dev dependencies" },
+    { "matchManagers": ["pep621"], "groupName": "Python dev dependencies" },
+    { "matchManagers": ["github-actions"], "groupName": "GitHub Actions" }
+  ]
+}

@@ -7,7 +7,10 @@ describe('hidden sections without :has()', () => {
     const view = document.createElement('hui-sections-view');
     document.body.append(view);
     const root = view.attachShadow({ mode: 'open' });
-    root.innerHTML = '<div class="section"><hui-section hidden></hui-section></div><div class="section"><hui-section></hui-section></div>';
+    // Home Assistant 2026.x wraps each hui-section in a .section-container div.
+    root.innerHTML =
+      '<div class="section"><div class="section-container"><hui-section hidden></hui-section></div></div>' +
+      '<div class="section"><div class="section-container"><hui-section></hui-section></div></div>';
     const [hiddenSlot, visibleSlot] = Array.from(root.querySelectorAll<HTMLElement>('.section'));
 
     new HiddenSectionsFallback(document).scan();

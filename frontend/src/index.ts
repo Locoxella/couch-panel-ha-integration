@@ -1,4 +1,4 @@
-import { authImeTarget, isAuthUsername } from './auth';
+import { authImeTarget, isAuthUsername, useNumericKeypad } from './auth';
 import { kioskAllows, resolveConfig, type BridgeConfig } from './config';
 import { buildDiagnostics } from './diagnostics';
 import {
@@ -41,6 +41,8 @@ export interface CouchPanelApi {
   /** Moves the focus ring to the control that is or contains the element; false if it is not focusable. */
   focusElement(element: Element): boolean;
 }
+
+declare const COUCH_PANEL_VERSION: string;
 
 const KEY = {
   enter: 13,
@@ -91,7 +93,7 @@ function whenHassReady(run: (root: HTMLElement) => void, attempt = 0): void {
 }
 
 class Bridge implements CouchPanelApi {
-  readonly version = '0.1.0';
+  readonly version = COUCH_PANEL_VERSION;
   private current?: Stop;
   private anchor?: Stop;
   private lastBack = 0;
@@ -125,7 +127,7 @@ class Bridge implements CouchPanelApi {
       const syncInput = () => {
         const active = deepActiveElement(document);
         if (active instanceof HTMLInputElement && isTextEntry(active)) {
-          if (active.autocomplete === 'one-time-code') active.inputMode = 'numeric';
+          useNumericKeypad(active);
           this.current = { frame: active, tap: active, hold: active };
         }
       };
@@ -350,8 +352,13 @@ class Bridge implements CouchPanelApi {
       (tab) => tab.getAttribute('aria-selected') === 'true' || tab.hasAttribute('active') || tab.hasAttribute('selected'),
     );
     const target = tabs[(Math.max(selected, 0) + delta + tabs.length) % tabs.length];
-    target.click();
-    this.current = undefined;
+    // A plain click only moves Home Assistant's tab indicator; the OK-press path also switches the view.
+    this.invalidate();
+    if (this.focusElement(target) && this.current) {
+      activate(this.current.tap, 'tap');
+    } else {
+      target.click();
+    }
     this.invalidate();
   }
 

@@ -24,3 +24,11 @@ export function authImeTarget(active: Element): HTMLElement | undefined {
         composedParent(control)?.matches('ha-button[variant="brand"]') === true),
   );
 }
+
+/** Tizen's keyboard ignores `inputmode`; only `type="tel"` brings up the numeric keypad for MFA codes. */
+export function useNumericKeypad(input: HTMLInputElement): void {
+  if (input.autocomplete !== 'one-time-code' || input.type === 'tel') return;
+  input.type = 'tel';
+  input.inputMode = 'numeric';
+  input.pattern = '[0-9]*';
+}

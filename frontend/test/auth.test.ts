@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { authImeTarget } from '../src/auth';
+import { authImeTarget, useNumericKeypad } from '../src/auth';
 
 describe('Home Assistant keyboard Done', () => {
   it('moves from a shadow-root username to password, then skips the visibility toggle', () => {
@@ -23,5 +23,21 @@ describe('Home Assistant keyboard Done', () => {
     expect(authImeTarget(password)).toBe(submit);
     password.disabled = true;
     expect(authImeTarget(username)).toBeUndefined();
+  });
+});
+
+describe('MFA code keypad', () => {
+  it('switches one-time-code inputs to the telephone keypad and leaves others alone', () => {
+    const code = document.createElement('input');
+    code.autocomplete = 'one-time-code';
+    const username = document.createElement('input');
+    username.autocomplete = 'username';
+
+    useNumericKeypad(code);
+    useNumericKeypad(username);
+
+    expect(code.type).toBe('tel');
+    expect(code.inputMode).toBe('numeric');
+    expect(username.type).toBe('text');
   });
 });

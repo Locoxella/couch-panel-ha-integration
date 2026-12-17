@@ -1,5 +1,6 @@
 import { authImeTarget, isAuthUsername, useNumericKeypad } from './auth';
 import { kioskAllows, resolveConfig, type BridgeConfig } from './config';
+import { HiddenSectionsFallback, supportsHas } from './compat';
 import { buildDiagnostics } from './diagnostics';
 import {
   activate,
@@ -68,6 +69,8 @@ const DIRECTIONS: Record<number, Direction> = {
 };
 
 const BACK_DEBOUNCE_MS = 300;
+/** Views render asynchronously after navigation, so compatibility fixes rescan a few times. */
+const COMPAT_SCAN_DELAYS_MS = [0, 1000, 3000];
 /** Re-walking Home Assistant's DOM is the slow part of a move, so candidates are reused briefly. */
 const CANDIDATE_TTL_MS = 3000;
 
@@ -100,6 +103,7 @@ class Bridge implements CouchPanelApi {
   private readonly ring: FocusRing;
   private readonly press: PressTracker;
   private candidates?: { at: number; elements: HTMLElement[] };
+  private readonly hiddenSections = isAuthPage || supportsHas() ? undefined : new HiddenSectionsFallback(document);
 
   constructor(private readonly config: BridgeConfig) {
     this.ring = new FocusRing(document, config.holdMs);
@@ -376,6 +380,9 @@ class Bridge implements CouchPanelApi {
   private onLocationChanged(): void {
     this.current = undefined;
     this.invalidate();
+    if (this.hiddenSections) {
+      for (const delay of COMPAT_SCAN_DELAYS_MS) window.setTimeout(() => this.hiddenSections?.scan(), delay);
+    }
     if (this.config.mode !== 'kiosk' || kioskAllows(this.config.startPath, location.pathname)) {
       return;
     }

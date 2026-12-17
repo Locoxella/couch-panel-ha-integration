@@ -9,13 +9,14 @@ buttons and tiles, a short OK press taps, and holding OK runs the hold action.
 
 ## How it works
 
-The integration adds two public, secret-free resources to Home Assistant's own
+The integration adds public, secret-free resources to Home Assistant's own
 web server:
 
 | Path | Purpose |
 | --- | --- |
 | `/couch_panel/manifest.json` | Detects the integration and version. |
-| `/couch_panel/static/viewer.html` | The viewer page the TV opens. |
+| `/couch_panel/viewer` | The viewer page the TV opens, always revalidated. |
+| `/couch_panel/static/` | Versioned viewer and remote-control scripts. |
 
 The viewer is served by Home Assistant, so it can show your dashboard in the
 same origin and add remote-control navigation to it. Sign-in, multi-factor

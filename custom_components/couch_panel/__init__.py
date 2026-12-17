@@ -19,12 +19,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Serve the TV viewer and the discovery manifest."""
     if not hass.data.get(DATA_REGISTERED):
         integration = await async_get_integration(hass, DOMAIN)
-        ready = await hass.async_add_executor_job(_frontend_ready)
-        if ready:
-            # Cache headers stay off: the viewer page must update with the integration.
+        page = await hass.async_add_executor_job(_read_viewer_page)
+        ready = page is not None
+        if page is not None:
+            # Assets are versioned by query string; the page itself is never cached.
             await hass.http.async_register_static_paths(
                 [StaticPathConfig(STATIC_URL, str(FRONTEND_DIR), cache_headers=False)]
             )
+            hass.http.register_view(CouchPanelViewerView(page))
         hass.http.register_view(CouchPanelManifestView(str(integration.version), ready))
         hass.data[DATA_REGISTERED] = True
     return True
@@ -35,8 +37,32 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-def _frontend_ready() -> bool:
-    return (FRONTEND_DIR / "viewer.html").is_file() and (FRONTEND_DIR / "bridge.js").is_file()
+def _read_viewer_page() -> str | None:
+    if not (FRONTEND_DIR / "bridge.js").is_file():
+        return None
+    try:
+        return (FRONTEND_DIR / "viewer.html").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+class CouchPanelViewerView(HomeAssistantView):
+    """The TV viewer page. TVs cache aggressively, so it is always revalidated."""
+
+    url = VIEWER_PATH
+    name = "couch_panel:viewer"
+    requires_auth = False
+
+    def __init__(self, page: str) -> None:
+        """Store the page read at setup."""
+        self._page = page
+
+    @callback
+    def get(self, request: web.Request) -> web.Response:
+        """Return the viewer page."""
+        return web.Response(
+            text=self._page, content_type="text/html", headers={"Cache-Control": "no-cache"}
+        )
 
 
 class CouchPanelManifestView(HomeAssistantView):

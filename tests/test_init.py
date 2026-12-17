@@ -33,7 +33,7 @@ async def test_manifest_is_public_and_versioned(
     assert body == {
         "name": "Couch Panel",
         "domain": DOMAIN,
-        "version": "0.1.0",
+        "version": "0.2.0",
         "api": 1,
         "ready": True,
         "viewer": VIEWER_PATH,
@@ -50,7 +50,7 @@ async def test_viewer_is_served_without_long_caching(
 
     assert response.status == 200
     assert await response.text() == "/* viewer.html */"
-    assert "max-age" not in response.headers.get("Cache-Control", "")
+    assert response.headers["Cache-Control"] == "no-cache"
 
 
 async def test_manifest_reports_missing_entry(

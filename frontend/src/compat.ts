@@ -6,7 +6,7 @@ import { deepElements } from './dom';
  */
 export function syncHiddenSections(root: ParentNode): void {
   for (const section of Array.from(root.querySelectorAll<HTMLElement>('.section'))) {
-    const hidden = section.querySelector(':scope > hui-section[hidden]') !== null;
+    const hidden = section.querySelector('hui-section[hidden]') !== null;
     section.style.display = hidden ? 'none' : '';
   }
 }

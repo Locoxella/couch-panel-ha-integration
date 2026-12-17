@@ -8,23 +8,15 @@
   <rect x="90" y="414" width="28" height="28" rx="8" fill="#0b3d75"/>
   <rect x="394" y="414" width="28" height="28" rx="8" fill="#0b3d75"/>
   <g stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <circle cx="256" cy="168" r="36"/>
-    <path d="M256 220 V316"/>
-    <path d="M256 232 L204 284 L226 326"/>
-    <path d="M256 232 L312 286 L292 252"/>
-    <path d="M256 316 L210 362 L206 446"/>
-    <path d="M256 316 L302 362 L306 446"/>
+    <path d="M256 214 V316"/>
+    <path d="M256 236 L206 286 L226 324"/>
+    <path d="M256 236 L304 292 L330 254"/>
+    <path d="M256 316 L210 362 L206 438"/>
+    <path d="M256 316 L302 362 L306 438"/>
   </g>
   <g fill="#ffffff">
-    <circle cx="256" cy="232" r="14"/>
-    <circle cx="256" cy="316" r="14"/>
-    <circle cx="204" cy="284" r="12"/>
-    <circle cx="312" cy="286" r="12"/>
-    <circle cx="226" cy="326" r="12"/>
-    <circle cx="210" cy="362" r="12"/>
-    <circle cx="302" cy="362" r="12"/>
-    <circle cx="206" cy="446" r="14"/>
-    <circle cx="306" cy="446" r="14"/>
+    <circle cx="256" cy="196" r="27"/>
+    <circle cx="336" cy="242" r="20"/>
+    
   </g>
-  <circle cx="290" cy="248" r="21" fill="#ffb300" stroke="#0d1726" stroke-width="6"/>
 </svg>

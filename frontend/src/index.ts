@@ -1,0 +1,383 @@
+import { authImeTarget, isAuthUsername } from './auth';
+import { kioskAllows, resolveConfig, type BridgeConfig } from './config';
+import { buildDiagnostics } from './diagnostics';
+import {
+  activate,
+  buildStops,
+  closeDialog,
+  collectCandidates,
+  composedContains,
+  deepActiveElement,
+  deepElements,
+  defaultBoxOf,
+  findOpenDialog,
+  isSlider,
+  isTextEntry,
+  type Stop,
+} from './dom';
+import { FocusRing } from './focus-ring';
+import { PressTracker } from './press';
+import { pickFirst, pickNext, type Box, type Direction } from './spatial';
+
+declare global {
+  interface Window {
+    __COUCH_PANEL_CONFIG__?: unknown;
+    __couchPanel?: CouchPanelApi;
+    __couchPanelHost?: CouchPanelHost;
+  }
+}
+
+/** Implemented by the viewer page that frames Home Assistant. */
+export interface CouchPanelHost {
+  openSettings(): void;
+  exit(): void;
+  reload(): void;
+}
+
+export interface CouchPanelApi {
+  version: string;
+  /** Handles the remote's Back key; false means the viewer should exit. */
+  back(): boolean;
+  /** Moves the focus ring to the control that is or contains the element; false if it is not focusable. */
+  focusElement(element: Element): boolean;
+}
+
+const KEY = {
+  enter: 13,
+  escape: 27,
+  left: 37,
+  up: 38,
+  right: 39,
+  down: 40,
+  red: 403,
+  blue: 406,
+  channelUp: 427,
+  channelDown: 428,
+  imeDone: 65376,
+  imeCancel: 65385,
+  back: 10009,
+} as const;
+
+const DIRECTIONS: Record<number, Direction> = {
+  [KEY.left]: 'left',
+  [KEY.up]: 'up',
+  [KEY.right]: 'right',
+  [KEY.down]: 'down',
+};
+
+const BACK_DEBOUNCE_MS = 300;
+/** Re-walking Home Assistant's DOM is the slow part of a move, so candidates are reused briefly. */
+const CANDIDATE_TTL_MS = 3000;
+
+const isAuthPage = window.location.pathname.startsWith('/auth/');
+const diagnostics = isAuthPage ? undefined : buildDiagnostics('bridge');
+
+function host(): CouchPanelHost | undefined {
+  try {
+    return window.parent !== window ? window.parent.__couchPanelHost : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Waits for Home Assistant's root element to boot before sending it UI events. */
+function whenHassReady(run: (root: HTMLElement) => void, attempt = 0): void {
+  const root = document.querySelector('home-assistant') as (HTMLElement & { hass?: unknown }) | null;
+  if (root?.hass) {
+    run(root);
+  } else if (attempt < 60) {
+    window.setTimeout(() => whenHassReady(run, attempt + 1), 250);
+  }
+}
+
+class Bridge implements CouchPanelApi {
+  readonly version = '0.1.0';
+  private current?: Stop;
+  private anchor?: Stop;
+  private lastBack = 0;
+  private readonly ring: FocusRing;
+  private readonly press: PressTracker;
+  private candidates?: { at: number; elements: HTMLElement[] };
+
+  constructor(private readonly config: BridgeConfig) {
+    this.ring = new FocusRing(document, config.holdMs);
+    this.press = new PressTracker(config.holdMs, {
+      onHoldArmed: () => this.ring.holdArmed(),
+      onResult: (kind) => {
+        this.ring.pressEnd();
+        const stop = this.current;
+        this.invalidate();
+        if (!stop) {
+          return;
+        }
+        const outcome = activate(kind === 'tap' ? stop.tap : stop.hold, kind);
+        diagnostics?.report('press', { kind, outcome, target: stop.tap.tagName.toLowerCase(), path: location.pathname });
+        if (outcome === 'none') {
+          this.ring.nothingToDo();
+        }
+      },
+      onCancel: () => this.ring.pressEnd(),
+    });
+    window.addEventListener('keydown', (event) => this.onKeyDown(event), true);
+    window.addEventListener('keyup', (event) => this.onKeyUp(event), true);
+    window.addEventListener('blur', () => this.press.cancel());
+    if (isAuthPage) {
+      const syncInput = () => {
+        const active = deepActiveElement(document);
+        if (active instanceof HTMLInputElement && isTextEntry(active)) {
+          if (active.autocomplete === 'one-time-code') active.inputMode = 'numeric';
+          this.current = { frame: active, tap: active, hold: active };
+        }
+      };
+      window.addEventListener('focusin', syncInput, true);
+      syncInput();
+    }
+    this.trackRing();
+    if (!isAuthPage) {
+      this.applyUi();
+      window.addEventListener('location-changed', () => this.onLocationChanged());
+      window.addEventListener('popstate', () => this.onLocationChanged());
+    }
+    diagnostics?.report('bridge-start', { path: location.pathname, mode: config.mode, tileOkTarget: config.tileOkTarget });
+  }
+
+  back(): boolean {
+    const now = Date.now();
+    if (now - this.lastBack < BACK_DEBOUNCE_MS) {
+      return true;
+    }
+    this.lastBack = now;
+    this.press.cancel();
+    this.invalidate();
+
+    const active = deepActiveElement(document);
+    if (isTextEntry(active)) {
+      if (isAuthPage && active) this.focusElement(active);
+      (active as HTMLElement).blur();
+      return true;
+    }
+    const dialog = findOpenDialog(document);
+    if (dialog && closeDialog(dialog)) {
+      return true;
+    }
+    if (window.location.pathname !== this.config.startPath && window.history.length > 1) {
+      window.history.back();
+      return true;
+    }
+    return false;
+  }
+
+  focusElement(element: Element): boolean {
+    this.invalidate();
+    const match = this.stops().find(
+      ({ stop }) => stop.tap === element || stop.frame === element || composedContains(element, stop.tap),
+    );
+    if (match) {
+      this.focus(match.stop);
+    }
+    return !!match;
+  }
+
+  private onKeyDown(event: KeyboardEvent): void {
+    const code = event.keyCode;
+    const direction = DIRECTIONS[code];
+    const active = deepActiveElement(document);
+
+    if (isAuthPage && active instanceof HTMLElement && isTextEntry(active)) {
+      if (code === KEY.imeDone || code === KEY.imeCancel ||
+          (code === KEY.enter && !event.isComposing && isAuthUsername(active))) {
+        this.consume(event);
+        this.focusElement(active);
+        const next = code === KEY.imeCancel ? undefined : authImeTarget(active);
+        active.blur();
+        if (next) this.focusElement(next);
+        return;
+      }
+    }
+
+    if (direction) {
+      if (isTextEntry(active) && (direction === 'left' || direction === 'right')) {
+        return;
+      }
+      if (isSlider(active) && (direction === 'left' || direction === 'right') && this.current?.tap === active) {
+        return;
+      }
+      this.consume(event);
+      this.press.cancel();
+      this.move(direction);
+      return;
+    }
+
+    if (code === KEY.enter) {
+      if (isTextEntry(active)) {
+        return;
+      }
+      this.consume(event);
+      if (event.repeat || this.press.pressed) {
+        return;
+      }
+      if (!this.ensureCurrent()) {
+        return;
+      }
+      this.ring.pressStart();
+      this.press.down();
+      return;
+    }
+
+    if (code === KEY.back || (code === KEY.escape && !isTextEntry(active))) {
+      this.consume(event);
+      if (!this.back()) {
+        host()?.exit();
+      }
+      return;
+    }
+
+    if (code === KEY.channelUp || code === KEY.channelDown) {
+      this.consume(event);
+      this.switchView(code === KEY.channelUp ? -1 : 1);
+      return;
+    }
+
+    if (code === KEY.red) {
+      this.consume(event);
+      const viewer = host();
+      if (viewer) {
+        viewer.reload();
+      } else {
+        window.location.reload();
+      }
+      return;
+    }
+
+    if (code === KEY.blue) {
+      this.consume(event);
+      host()?.openSettings();
+    }
+  }
+
+  private onKeyUp(event: KeyboardEvent): void {
+    if (event.keyCode !== KEY.enter || !this.press.pressed) {
+      return;
+    }
+    this.consume(event);
+    this.press.up();
+  }
+
+  private consume(event: KeyboardEvent): void {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  /** Re-resolves the current stop after re-renders, dialogs opening or closing. */
+  private ensureCurrent(): boolean {
+    const stops = this.stops();
+    const live = (stop: Stop | undefined) => stop && stops.find((entry) => entry.stop.frame === stop.frame)?.stop;
+    const next = live(this.current) ?? live(this.anchor) ?? pickFirst(stops.map(({ stop, box }) => ({ item: stop, box })));
+    if (next && next !== this.current) {
+      this.focus(next);
+    }
+    return !!next;
+  }
+
+  private invalidate(): void {
+    this.candidates = undefined;
+  }
+
+  private stops(): Array<{ stop: Stop; box: Box }> {
+    const now = Date.now();
+    const cached = this.candidates;
+    if (cached && now - cached.at < CANDIDATE_TTL_MS && cached.elements.every((element) => element.isConnected)) {
+      const stops = buildStops(cached.elements, this.config.tileOkTarget);
+      if (stops.length > 0) return stops;
+    }
+    const { elements } = collectCandidates(document);
+    this.candidates = { at: now, elements };
+    return buildStops(elements, this.config.tileOkTarget);
+  }
+
+  private move(direction: Direction): void {
+    const stops = this.stops();
+    const placed = stops.map(({ stop, box }) => ({ item: stop, box }));
+    const active = isAuthPage ? deepActiveElement(document) : null;
+    const current = (active && stops.find(({ stop }) => stop.tap === active)) ??
+      (this.current && stops.find((entry) => entry.stop.frame === this.current?.frame));
+    const next = current
+      ? pickNext(current.box, placed.filter((entry) => entry.item !== current.stop), direction)
+      : this.anchorIn(stops) ?? pickFirst(placed);
+    if (next) {
+      this.focus(next);
+    } else if (direction === 'up' || direction === 'down') {
+      window.scrollBy({ top: (direction === 'down' ? 1 : -1) * window.innerHeight * 0.4, behavior: 'smooth' });
+    }
+  }
+
+  private anchorIn(stops: Array<{ stop: Stop }>): Stop | undefined {
+    return this.anchor && stops.find((entry) => entry.stop.frame === this.anchor?.frame)?.stop;
+  }
+
+  private focus(stop: Stop): void {
+    this.current = stop;
+    if (!findOpenDialog(document)) {
+      this.anchor = stop;
+    }
+    stop.frame.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    try {
+      stop.tap.focus({ preventScroll: true });
+    } catch {
+      // Some custom elements throw on focus; the ring still marks the stop.
+    }
+    this.ring.show(defaultBoxOf(stop.frame));
+  }
+
+  private trackRing(): void {
+    const tick = () => {
+      const frame = this.current?.frame;
+      this.ring.show(frame && frame.isConnected ? defaultBoxOf(frame) : undefined);
+      window.requestAnimationFrame(tick);
+    };
+    window.requestAnimationFrame(tick);
+  }
+
+  private switchView(delta: number): void {
+    const tabs = deepElements(document).filter(
+      (element): element is HTMLElement =>
+        element instanceof HTMLElement && element.getAttribute('role') === 'tab' && defaultBoxOf(element) !== undefined,
+    );
+    if (tabs.length < 2) {
+      return;
+    }
+    const selected = tabs.findIndex(
+      (tab) => tab.getAttribute('aria-selected') === 'true' || tab.hasAttribute('active') || tab.hasAttribute('selected'),
+    );
+    const target = tabs[(Math.max(selected, 0) + delta + tabs.length) % tabs.length];
+    target.click();
+    this.current = undefined;
+    this.invalidate();
+  }
+
+  /** Applies Home Assistant's own kiosk mode and the chosen appearance once the frontend has booted. */
+  private applyUi(): void {
+    const { mode, appearance } = this.config;
+    whenHassReady((root) => {
+      window.dispatchEvent(new CustomEvent('hass-kiosk-mode', { detail: { enable: mode === 'kiosk' } }));
+      const dark = appearance === 'auto' ? undefined : appearance === 'dark';
+      root.dispatchEvent(new CustomEvent('settheme', { detail: { dark }, bubbles: true, composed: true }));
+    });
+    this.onLocationChanged();
+  }
+
+  private onLocationChanged(): void {
+    this.current = undefined;
+    this.invalidate();
+    if (this.config.mode !== 'kiosk' || kioskAllows(this.config.startPath, location.pathname)) {
+      return;
+    }
+    diagnostics?.report('kiosk-redirect', { from: location.pathname });
+    window.history.replaceState(null, '', this.config.startPath);
+    window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: true } }));
+  }
+}
+
+if (!window.__couchPanel) {
+  window.__couchPanel = new Bridge(resolveConfig(window.__COUCH_PANEL_CONFIG__));
+}

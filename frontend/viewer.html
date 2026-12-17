@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Couch Panel</title>
+    <link rel="stylesheet" href="viewer.css?v=__VERSION__">
+    <script defer src="viewer.js?v=__VERSION__"></script>
+  </head>
+  <body>
+    <iframe id="dashboard" title="Home Assistant" hidden></iframe>
+    <p id="status" role="status">Opening Home Assistant…</p>
+    <section id="settings" role="dialog" aria-labelledby="settings-title" hidden>
+      <h1 id="settings-title">Couch Panel</h1>
+      <p class="hint">Up and down choose a setting. Left and right change it. OK confirms.</p>
+      <div id="settings-rows"></div>
+      <div class="actions">
+        <button type="button" id="settings-save">Open dashboard</button>
+        <button type="button" id="settings-exit">Couch Panel home</button>
+      </div>
+      <p class="hint">Blue button: open these settings again. Red button: reload.</p>
+    </section>
+  </body>
+</html>

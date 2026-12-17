@@ -9,6 +9,15 @@ buttons and tiles, a short OK press taps, and holding OK runs the hold action.
 [![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Locoxella&repository=couch-panel-ha-integration&category=integration)
 [![Open your Home Assistant instance and start setting up Couch Panel.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=couch_panel)
 
+![A dashboard driven with the TV remote: tiles, a light's details and tab switching](docs/images/dashboard.gif)
+
+The [user guide](docs/user-guide.md) walks through setup, sign-in, settings and
+the remote buttons with screenshots.
+
+| First launch | Settings |
+| --- | --- |
+| ![Choosing a Home Assistant server](docs/images/setup-server.gif) | ![Choosing the dashboard and appearance](docs/images/settings.gif) |
+
 ## How it works
 
 The integration adds public, secret-free resources to Home Assistant's own
@@ -35,8 +44,10 @@ After you sign in on the TV, a settings screen lets you choose:
 - **OK on a tile**: run the icon action (usually toggle) or the card action
   (usually more info).
 
-Press the blue button at any time to reopen the settings, the red button to
-reload, and Back to close dialogs, go back, or leave the app.
+Press 🔵 Blue at any time to reopen the settings, 🔴 Red to reload, CH +/−
+to switch dashboard tabs, and Back to close dialogs, go back, or leave the app.
+Holding OK on a tile without a hold action runs its other action, usually
+opening its details.
 
 ## Installation
 

@@ -9,7 +9,7 @@
     "build": "node scripts/build-frontend.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --root frontend",
-    "lint:md": "markdownlint-cli2 \"*.md\" \".github/**/*.md\""
+    "lint:md": "markdownlint-cli2 \"*.md\" \"docs/**/*.md\" \".github/**/*.md\""
   },
   "devDependencies": {
     "esbuild": "0.28.2",

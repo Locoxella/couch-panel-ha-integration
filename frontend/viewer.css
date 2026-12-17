@@ -15,3 +15,10 @@ body.settings-open iframe { visibility: hidden; }
 .actions button { font: inherit; color: inherit; padding: 1rem 2rem; border-radius: 16px; background: #1f252c; border: 4px solid transparent; }
 .actions button:focus { outline: none; border-color: #ffb300; background: #2a323b; }
 #settings h1 .version { font-size: 24px; font-weight: normal; color: #aab2bd; }
+/* Remote buttons, drawn in CSS so they do not depend on the TV's fonts. */
+.key { display: inline-block; min-width: 1.1em; margin: 0 0.15em; padding: 0.05em 0.4em; border: 2px solid #aab2bd; border-radius: 0.4em; color: #e8eaed; font-size: 0.85em; font-weight: 600; line-height: 1.3; text-align: center; vertical-align: 0.05em; }
+.key-dot { display: inline-block; width: 0.9em; height: 0.9em; margin: 0 0.25em; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25); vertical-align: -0.1em; }
+.key-dot.red { background: #e53935; }
+.key-dot.green { background: #43a047; }
+.key-dot.yellow { background: #fdd835; }
+.key-dot.blue { background: #1e88e5; }

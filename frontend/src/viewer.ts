@@ -39,8 +39,16 @@ function safeStorage(): Storage | undefined {
   }
 }
 
-function showStatus(message: string): void {
-  status!.textContent = message;
+function key(label: string): HTMLElement {
+  const element = document.createElement('span');
+  element.className = 'key';
+  element.textContent = label;
+  return element;
+}
+
+function showStatus(...parts: Array<string | Node>): void {
+  status!.textContent = '';
+  status!.append(...parts);
   status!.hidden = false;
 }
 
@@ -66,7 +74,7 @@ frame.addEventListener('load', () => {
     doc = null;
   }
   if (!child || !doc) {
-    showStatus('This page cannot be shown in Couch Panel. Press Back to return to your dashboard.');
+    showStatus('This page cannot be shown in Couch Panel. Press ', key('Back'), ' to return to your dashboard.');
     return;
   }
   if (child.location.href === 'about:blank') return;

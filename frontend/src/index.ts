@@ -8,12 +8,16 @@ import {
   closeDialog,
   collectCandidates,
   composedContains,
+  composedParent,
   deepActiveElement,
   deepElements,
   defaultBoxOf,
   findOpenDialog,
+  isCloseControl,
   isSlider,
   isTextEntry,
+  topLayerHost,
+  viewTabUrl,
   type Stop,
 } from './dom';
 import { FocusRing } from './focus-ring';
@@ -73,6 +77,10 @@ const BACK_DEBOUNCE_MS = 300;
 const COMPAT_SCAN_DELAYS_MS = [0, 1000, 3000];
 /** Re-walking Home Assistant's DOM is the slow part of a move, so candidates are reused briefly. */
 const CANDIDATE_TTL_MS = 3000;
+const TAB_REFOCUS_MS = 300;
+/** Home Assistant tears its dialog wrappers down after wa-after-hide; retry focus restoration briefly. */
+const OVERLAY_RESTORE_DELAYS_MS = [0, 150, 400, 1000];
+const OVERLAY_TAGS = new Set(['wa-dialog', 'wa-drawer']);
 
 const isAuthPage = window.location.pathname.startsWith('/auth/');
 const diagnostics = isAuthPage ? undefined : buildDiagnostics('bridge');
@@ -127,6 +135,9 @@ class Bridge implements CouchPanelApi {
     window.addEventListener('keydown', (event) => this.onKeyDown(event), true);
     window.addEventListener('keyup', (event) => this.onKeyUp(event), true);
     window.addEventListener('blur', () => this.press.cancel());
+    for (const type of ['wa-show', 'wa-after-show', 'wa-after-hide']) {
+      window.addEventListener(type, (event) => this.onOverlayToggled(event), true);
+    }
     if (isAuthPage) {
       const syncInput = () => {
         const active = deepActiveElement(document);
@@ -321,8 +332,54 @@ class Bridge implements CouchPanelApi {
     return this.anchor && stops.find((entry) => entry.stop.frame === this.anchor?.frame)?.stop;
   }
 
+  /** Home Assistant dialogs and drawers (wa-dialog, wa-drawer) opening or closing change the navigable scope. */
+  private onOverlayToggled(event: Event): void {
+    const source = event.composedPath()[0];
+    if (!(source instanceof Element) || !OVERLAY_TAGS.has(source.localName)) {
+      return;
+    }
+    this.invalidate();
+    if (event.type === 'wa-show') {
+      return;
+    }
+    if (event.type === 'wa-after-hide') {
+      this.current = undefined;
+      this.ring.attach(undefined);
+      this.ring.show(undefined);
+      this.restoreAfterOverlay(0);
+      return;
+    }
+    const stops = this.stops();
+    const dialog = findOpenDialog(document);
+    if (!dialog || (this.current && stops.some(({ stop }) => stop.frame === this.current?.frame))) {
+      return;
+    }
+    const isClose = (element: Element) => {
+      for (let node: Element | null = element; node && node !== dialog; node = composedParent(node)) {
+        if (isCloseControl(node)) return true;
+      }
+      return false;
+    };
+    const placed = stops.map(({ stop, box }) => ({ item: stop, box }));
+    const first = pickFirst(placed.filter(({ item }) => !isClose(item.tap))) ?? pickFirst(placed);
+    if (first) {
+      this.focus(first);
+    }
+  }
+
+  private restoreAfterOverlay(attempt: number): void {
+    const delay = OVERLAY_RESTORE_DELAYS_MS[attempt];
+    if (delay === undefined) return;
+    window.setTimeout(() => {
+      if (this.current) return;
+      this.invalidate();
+      if (findOpenDialog(document) || !this.ensureCurrent()) this.restoreAfterOverlay(attempt + 1);
+    }, delay);
+  }
+
   private focus(stop: Stop): void {
     this.current = stop;
+    this.ring.attach(topLayerHost(stop.frame));
     if (!findOpenDialog(document)) {
       this.anchor = stop;
     }
@@ -337,6 +394,10 @@ class Bridge implements CouchPanelApi {
 
   private trackRing(): void {
     const tick = () => {
+      const host = this.ring.host;
+      if (host instanceof HTMLDialogElement && (!host.open || !host.isConnected)) {
+        this.ring.attach(undefined);
+      }
       const frame = this.current?.frame;
       this.ring.show(frame && frame.isConnected ? defaultBoxOf(frame) : undefined);
       window.requestAnimationFrame(tick);
@@ -344,19 +405,34 @@ class Bridge implements CouchPanelApi {
     window.requestAnimationFrame(tick);
   }
 
-  private switchView(delta: number): void {
+  private viewTabs(): { tabs: HTMLElement[]; selected: number } {
     const tabs = deepElements(document).filter(
       (element): element is HTMLElement =>
         element instanceof HTMLElement && element.getAttribute('role') === 'tab' && defaultBoxOf(element) !== undefined,
     );
-    if (tabs.length < 2) {
-      return;
-    }
     const selected = tabs.findIndex(
       (tab) => tab.getAttribute('aria-selected') === 'true' || tab.hasAttribute('active') || tab.hasAttribute('selected'),
     );
+    return { tabs, selected };
+  }
+
+  private focusSelectedTab(): void {
+    if (this.current) {
+      return;
+    }
+    const { tabs, selected } = this.viewTabs();
+    if (selected >= 0) {
+      this.focusElement(tabs[selected]);
+    }
+  }
+
+  private switchView(delta: number): void {
+    const { tabs, selected } = this.viewTabs();
+    if (tabs.length < 2) {
+      return;
+    }
     const target = tabs[(Math.max(selected, 0) + delta + tabs.length) % tabs.length];
-    // A plain click only moves Home Assistant's tab indicator; the OK-press path also switches the view.
+    // Same path as OK on a tab: dashboard view tabs navigate through Home Assistant's router.
     this.invalidate();
     if (this.focusElement(target) && this.current) {
       activate(this.current.tap, 'tap');
@@ -378,7 +454,12 @@ class Bridge implements CouchPanelApi {
   }
 
   private onLocationChanged(): void {
+    const onTab = !!this.current && !!viewTabUrl(this.current.frame);
     this.current = undefined;
+    if (onTab) {
+      // Keep the remote on the tab bar: Home Assistant may re-render the tabs while it switches views.
+      window.setTimeout(() => this.focusSelectedTab(), TAB_REFOCUS_MS);
+    }
     this.invalidate();
     if (this.hiddenSections) {
       for (const delay of COMPAT_SCAN_DELAYS_MS) window.setTimeout(() => this.hiddenSections?.scan(), delay);

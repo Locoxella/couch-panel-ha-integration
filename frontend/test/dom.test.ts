@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
-import { activate, closeDialog, collectStops, type BoxOf } from '../src/dom';
+import { activate, closeDialog, collectStops, topLayerHost, type BoxOf } from '../src/dom';
 import type { Box } from '../src/spatial';
 
 const boxes = new Map<Element, Box>();
@@ -77,7 +77,47 @@ describe('collectStops', () => {
   });
 });
 
+describe('custom card buttons', () => {
+  it('treats pointer-cursor divs with a button class as stops, like the Alarmo mode bar', () => {
+    const style = document.createElement('style');
+    style.textContent = '.button { cursor: pointer; } .button.static { cursor: default; }';
+    document.head.appendChild(style);
+    const bar = document.createElement('alarmo-actions-bar');
+    const root = bar.attachShadow({ mode: 'open' });
+    root.appendChild(style.cloneNode(true));
+    const away = place(document.createElement('div'), 0, 0, 100, 60);
+    away.className = 'button';
+    const label = place(document.createElement('div'), 0, 0, 100, 60);
+    label.className = 'button static';
+    root.append(away, label);
+    document.body.appendChild(bar);
+    expect(collectStops(document, 'icon', boxOf).map(({ stop }) => stop.tap)).toEqual([away]);
+  });
+});
+
 describe('activate', () => {
+  it('routes a dashboard view tab through Home Assistant navigation instead of clicking it', () => {
+    window.history.replaceState(null, '', '/dashboard-main/home?kiosk');
+    const root = document.createElement('hui-root');
+    const group = document.createElement('ha-tab-group');
+    const tab = document.createElement('ha-tab-group-tab');
+    tab.setAttribute('data-path', 'planta-baja');
+    tab.setAttribute('role', 'tab');
+    group.appendChild(tab);
+    root.attachShadow({ mode: 'open' }).appendChild(group);
+    document.body.appendChild(root);
+    let clicked = 0;
+    let changed = 0;
+    tab.addEventListener('click', () => clicked++);
+    window.addEventListener('location-changed', () => changed++, { once: true });
+
+    expect(activate(tab, 'tap')).toBe('navigate');
+    expect(`${location.pathname}${location.search}`).toBe('/dashboard-main/planta-baja?kiosk');
+    expect(window.history.state).toEqual({ from: '/dashboard-main/home' });
+    expect([clicked, changed]).toEqual([0, 1]);
+  });
+
+
   it('fires Home Assistant action events and skips a hold the card does not define', () => {
     const withHold = buildTile(true);
     const actions: string[] = [];
@@ -111,6 +151,31 @@ function buildOpenDrawer() {
   document.body.append(background, drawer);
   return { drawer, links };
 }
+
+describe('topLayerHost', () => {
+  it('finds the open native dialog a slotted control renders in, so the ring can join the top layer', () => {
+    const { drawer, links } = buildOpenDrawer();
+    const dialog = drawer.shadowRoot!.querySelector('dialog')!;
+    expect(topLayerHost(links[0])).toBe(dialog);
+    dialog.removeAttribute('open');
+    expect(topLayerHost(links[0])).toBeUndefined();
+  });
+});
+
+describe('closeDialog', () => {
+  it('asks the owning wa-dialog to close, so Home Assistant clears its dialog state', () => {
+    const host = document.createElement('wa-dialog') as HTMLElement & { requestClose: (source: Element) => void };
+    const sources: Element[] = [];
+    host.requestClose = (source) => sources.push(source);
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('open', '');
+    host.attachShadow({ mode: 'open' }).appendChild(dialog);
+    document.body.appendChild(host);
+    expect(closeDialog(dialog)).toBe(true);
+    expect(sources).toEqual([dialog]);
+    expect(dialog.open).toBe(true);
+  });
+});
 
 describe('sidebar drawer', () => {
   it('scopes stops to the slotted sidebar while the modal drawer is open', () => {

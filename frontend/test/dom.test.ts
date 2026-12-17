@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
-import { activate, closeDialog, collectStops, topLayerHost, type BoxOf } from '../src/dom';
+import { activate, closeDialog, collectStops, pressStop, topLayerHost, type BoxOf } from '../src/dom';
 import type { Box } from '../src/spatial';
 
 const boxes = new Map<Element, Box>();
@@ -56,8 +56,20 @@ describe('collectStops', () => {
     const tile = buildTile(true);
     const [entry, ...rest] = collectStops(document, 'icon', boxOf);
     expect(rest).toHaveLength(0);
-    expect(entry.stop).toEqual({ frame: tile.card, tap: tile.iconInner, hold: tile.body });
-    expect(collectStops(document, 'card', boxOf)[0].stop.tap).toBe(tile.body);
+    expect(entry.stop).toEqual({ frame: tile.card, tap: tile.iconInner, hold: tile.body, holdTap: tile.body });
+    expect(collectStops(document, 'card', boxOf)[0].stop).toMatchObject({ tap: tile.body, holdTap: tile.iconInner });
+  });
+
+  it('keeps a tile icon whose action handler sits on the ha-tile-icon host around an inner button', () => {
+    const tile = buildTile(false);
+    const iconHost = tile.iconInner.getRootNode() as ShadowRoot;
+    const host = place(withActionHandler(iconHost.host as HTMLElement), 10, 20, 48, 48);
+    delete (tile.iconInner as Partial<{ actionHandler: unknown }>).actionHandler;
+    tile.iconInner.setAttribute('role', 'button');
+    place(tile.iconInner, 16, 26, 36, 36);
+    const stops = collectStops(document, 'icon', boxOf);
+    expect(stops).toHaveLength(1);
+    expect(stops[0].stop).toEqual({ frame: tile.card, tap: host, hold: tile.body, holdTap: tile.body });
   });
 
   it('merges a button host with its inner button and keeps navigation inside an open dialog', () => {
@@ -128,6 +140,15 @@ describe('activate', () => {
 
     const withoutHold = buildTile(false);
     expect(activate(withoutHold.body, 'hold')).toBe('none');
+  });
+
+  it('holding OK on a tile without a hold action taps its other half', () => {
+    const tile = buildTile(false);
+    const actions: Array<[string, EventTarget | undefined]> = [];
+    tile.card.addEventListener('action', (event) => actions.push([(event as CustomEvent).detail.action, event.composedPath()[0]]));
+    const stop = collectStops(document, 'icon', boxOf)[0].stop;
+    expect(pressStop(stop, 'hold')).toBe('action');
+    expect(actions).toEqual([['tap', tile.body]]);
   });
 });
 

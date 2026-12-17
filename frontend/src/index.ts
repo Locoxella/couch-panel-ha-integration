@@ -4,6 +4,7 @@ import { HiddenSectionsFallback, supportsHas } from './compat';
 import { buildDiagnostics } from './diagnostics';
 import {
   activate,
+  pressStop,
   buildStops,
   closeDialog,
   collectCandidates,
@@ -124,7 +125,7 @@ class Bridge implements CouchPanelApi {
         if (!stop) {
           return;
         }
-        const outcome = activate(kind === 'tap' ? stop.tap : stop.hold, kind);
+        const outcome = pressStop(stop, kind);
         diagnostics?.report('press', { kind, outcome, target: stop.tap.tagName.toLowerCase(), path: location.pathname });
         if (outcome === 'none') {
           this.ring.nothingToDo();

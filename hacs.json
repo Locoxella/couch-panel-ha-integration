@@ -1,0 +1,7 @@
+{
+  "name": "Couch Panel",
+  "homeassistant": "2025.1.0",
+  "zip_release": true,
+  "filename": "couch_panel.zip",
+  "render_readme": true
+}

@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Couch Panel",
+        "description": "Lets Couch Panel TV apps on your network show your dashboards and control them with the TV remote. Signing in still uses your normal Home Assistant account."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Couch Panel is already set up."
+    }
+  }
+}

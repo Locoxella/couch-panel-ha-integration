@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      passed: ${{ steps.tests.outputs.passed }}
+      total: ${{ steps.tests.outputs.total }}
+      bridge: ${{ steps.build.outputs.bridge }}
+      viewer: ${{ steps.build.outputs.viewer }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Versions agree
+        run: |
+          manifest="$(jq -r .version custom_components/couch_panel/manifest.json)"
+          package="$(jq -r .version package.json)"
+          project="$(grep -oP '^version = "\K[^"]+' pyproject.toml)"
+          echo "manifest=$manifest package=$package pyproject=$project"
+          [[ "$manifest" == "$package" && "$manifest" == "$project" ]]
+      - name: Unit tests
+        id: tests
+        run: |
+          npx vitest run --root frontend --reporter=default --reporter=json --outputFile="$PWD/vitest.json"
+          echo "passed=$(jq '.numPassedTests' vitest.json)" >> "$GITHUB_OUTPUT"
+          echo "total=$(jq '.numTotalTests' vitest.json)" >> "$GITHUB_OUTPUT"
+      - run: npm run typecheck
+      - run: npm run lint:md
+      - name: Build
+        id: build
+        run: |
+          npm run build
+          echo "bridge=$(stat -c %s custom_components/couch_panel/frontend/bridge.js)" >> "$GITHUB_OUTPUT"
+          echo "viewer=$(stat -c %s custom_components/couch_panel/frontend/viewer.js)" >> "$GITHUB_OUTPUT"
+
+  python:
+    name: Python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      passed: ${{ steps.tests.outputs.passed }}
+      total: ${{ steps.tests.outputs.total }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check --output-format=github .
+      - run: uv run ruff format --check .
+      - name: Tests
+        id: tests
+        run: |
+          uv run pytest -q --junitxml=pytest.xml
+          echo "total=$(grep -oP '<testsuite[^>]*tests="\K[0-9]+' pytest.xml | head -1)" >> "$GITHUB_OUTPUT"
+          failures="$(grep -oP '<testsuite[^>]*failures="\K[0-9]+' pytest.xml | head -1)"
+          errors="$(grep -oP '<testsuite[^>]*errors="\K[0-9]+' pytest.xml | head -1)"
+          skipped="$(grep -oP '<testsuite[^>]*skipped="\K[0-9]+' pytest.xml | head -1)"
+          total="$(grep -oP '<testsuite[^>]*tests="\K[0-9]+' pytest.xml | head -1)"
+          echo "passed=$((total - failures - errors - skipped))" >> "$GITHUB_OUTPUT"
+
+  hassfest:
+    name: Hassfest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: home-assistant/actions/hassfest@2026.11.0
+
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: hacs/action@22.5.0
+        with:
+          category: integration
+          # Brand assets are submitted to home-assistant/brands separately.
+          ignore: brands
+
+  summary:
+    name: Summary
+    if: always()
+    needs: [frontend, python, hassfest, hacs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Report
+        env:
+          FRONTEND: ${{ needs.frontend.result }}
+          PYTHON: ${{ needs.python.result }}
+          HASSFEST: ${{ needs.hassfest.result }}
+          HACS: ${{ needs.hacs.result }}
+          TS_PASSED: ${{ needs.frontend.outputs.passed }}
+          TS_TOTAL: ${{ needs.frontend.outputs.total }}
+          PY_PASSED: ${{ needs.python.outputs.passed }}
+          PY_TOTAL: ${{ needs.python.outputs.total }}
+          BRIDGE: ${{ needs.frontend.outputs.bridge }}
+          VIEWER: ${{ needs.frontend.outputs.viewer }}
+        run: |
+          summary="$(cat <<MD
+          ## Couch Panel integration CI
+
+          | Check | Result | Detail |
+          | --- | --- | --- |
+          | Frontend | ${FRONTEND} | ${TS_PASSED:-0}/${TS_TOTAL:-0} vitest; bridge.js ${BRIDGE:-n/a} B, viewer.js ${VIEWER:-n/a} B |
+          | Python | ${PYTHON} | ${PY_PASSED:-0}/${PY_TOTAL:-0} pytest; ruff lint and format |
+          | Hassfest | ${HASSFEST} | Home Assistant manifest validation |
+          | HACS | ${HACS} | Marketplace/HACS repository validation |
+          MD
+          )"
+          echo "$summary" | sed 's/^          //' | tee -a "$GITHUB_STEP_SUMMARY"
+          message="frontend=${FRONTEND} (${TS_PASSED:-0}/${TS_TOTAL:-0}), python=${PYTHON} (${PY_PASSED:-0}/${PY_TOTAL:-0}), hassfest=${HASSFEST}, hacs=${HACS}"
+          echo "::notice title=Couch Panel integration CI::${message}"
+          for result in "$FRONTEND" "$PYTHON" "$HASSFEST" "$HACS"; do
+            [[ "$result" == "success" ]] || exit 1
+          done

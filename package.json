@@ -1,0 +1,21 @@
+{
+  "name": "couch-panel-ha-integration",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Home Assistant companion integration for Couch Panel TV apps: viewer page and remote-control overlay.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-frontend.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --root frontend",
+    "lint:md": "markdownlint-cli2 \"*.md\" \".github/**/*.md\""
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "jsdom": "31.3.0",
+    "markdownlint-cli2": "0.24.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

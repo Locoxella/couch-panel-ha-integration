@@ -1,0 +1,322 @@
+import type { Box } from './spatial';
+import type { PressKind } from './press';
+
+export type TileOkTarget = 'icon' | 'card';
+
+interface ActionHandlerOptions {
+  disabled?: boolean;
+  hasHold?: boolean;
+  hasTap?: boolean;
+}
+
+interface ActionHandlerHost extends HTMLElement {
+  actionHandler?: { options?: ActionHandlerOptions };
+}
+
+/** One remote focus stop. A Home Assistant tile card is a single stop. */
+export interface Stop {
+  /** Element whose box is highlighted and used for spatial navigation. */
+  frame: HTMLElement;
+  tap: HTMLElement;
+  hold: HTMLElement;
+}
+
+export type BoxOf = (element: Element) => Box | undefined;
+
+const INTERACTIVE_SELECTOR = [
+  'button:not([disabled])',
+  'a[href]',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[role="button"]:not([aria-disabled="true"])',
+  '[role="tab"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="slider"]',
+  '[role="link"]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [role="alertdialog"], ha-dialog[open], mwc-dialog[open]';
+
+const MIN_SIZE = 4;
+
+export function defaultBoxOf(element: Element): Box | undefined {
+  const rect = element.getBoundingClientRect();
+  if (rect.width < MIN_SIZE || rect.height < MIN_SIZE) {
+    return undefined;
+  }
+  const style = window.getComputedStyle(element);
+  if (style.visibility === 'hidden' || style.pointerEvents === 'none' || Number(style.opacity) === 0) {
+    return undefined;
+  }
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+}
+
+/** The parent across shadow boundaries (and slot assignments). */
+export function composedParent(element: Element): Element | null {
+  if (element.assignedSlot) {
+    return element.assignedSlot;
+  }
+  if (element.parentElement) {
+    return element.parentElement;
+  }
+  const root = element.getRootNode();
+  return root instanceof ShadowRoot ? root.host : null;
+}
+
+export function composedContains(ancestor: Element, node: Element): boolean {
+  for (let current: Element | null = node; current; current = composedParent(current)) {
+    if (current === ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function closestComposed(element: Element, localName: string): HTMLElement | undefined {
+  for (let current: Element | null = element; current; current = composedParent(current)) {
+    if (current.localName === localName) {
+      return current as HTMLElement;
+    }
+  }
+  return undefined;
+}
+
+function actionOptions(element: Element): ActionHandlerOptions | undefined {
+  const handler = (element as ActionHandlerHost).actionHandler;
+  return handler ? handler.options ?? {} : undefined;
+}
+
+function isCandidate(element: Element): boolean {
+  const options = actionOptions(element);
+  if (options) {
+    return !options.disabled;
+  }
+  return element.matches(INTERACTIVE_SELECTOR);
+}
+
+const SKIPPED_SUBTREES = new Set(['svg', 'style', 'script', 'template', 'ha-svg-icon']);
+
+/**
+ * Depth-first walk of a root, entering every open shadow root. With followSlots, slotted light-DOM
+ * content is visited where it renders, which is needed when the scope is inside a shadow tree
+ * (for example the dialog of Home Assistant's modal sidebar drawer).
+ */
+export function deepElements(root: ParentNode, followSlots = false): Element[] {
+  const result: Element[] = [];
+  const seen = new Set<Element>();
+  const visit = (node: ParentNode): void => {
+    for (const child of Array.from(node.children)) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      result.push(child);
+      if (SKIPPED_SUBTREES.has(child.localName)) continue;
+      if (child.shadowRoot) {
+        visit(child.shadowRoot);
+      }
+      if (followSlots && child instanceof HTMLSlotElement) {
+        for (const assigned of child.assignedElements({ flatten: true })) {
+          if (seen.has(assigned)) continue;
+          seen.add(assigned);
+          result.push(assigned);
+          if (assigned.shadowRoot) visit(assigned.shadowRoot);
+          visit(assigned);
+        }
+      }
+      visit(child);
+    }
+  };
+  visit(root);
+  return result;
+}
+
+/** The topmost open dialog, if any; remote navigation stays inside it. */
+export function findOpenDialog(root: ParentNode, boxOf: BoxOf = defaultBoxOf): HTMLElement | undefined {
+  const dialogs = deepElements(root).filter(
+    (element) => element.matches(DIALOG_SELECTOR) && boxOf(element) !== undefined,
+  );
+  return dialogs[dialogs.length - 1] as HTMLElement | undefined;
+}
+
+function area(box: Box): number {
+  return (box.right - box.left) * (box.bottom - box.top);
+}
+
+/**
+ * Drops wrappers whose interactive descendant covers most of them, so a host
+ * like ha-icon-button and its inner button become one stop.
+ */
+function dropWrappers(placed: Array<{ element: HTMLElement; box: Box }>): Array<{ element: HTMLElement; box: Box }> {
+  const areas = new Map<Element, number>();
+  for (const { element, box } of placed) areas.set(element, area(box));
+  for (const { element, box } of placed) {
+    const size = area(box);
+    for (let parent = composedParent(element); parent; parent = composedParent(parent)) {
+      const outer = areas.get(parent);
+      if (outer !== undefined && size >= outer * 0.6) areas.delete(parent);
+    }
+  }
+  return placed.filter(({ element }) => areas.has(element));
+}
+
+/** Interactive elements in the current scope: the topmost open dialog, otherwise the whole page. */
+export interface Candidates {
+  scope: ParentNode;
+  elements: HTMLElement[];
+}
+
+export function collectCandidates(root: ParentNode, boxOf: BoxOf = defaultBoxOf): Candidates {
+  const dialog = findOpenDialog(root, boxOf);
+  const scope = dialog ?? root;
+  const elements = deepElements(scope, !!dialog).filter(
+    (element): element is HTMLElement => element instanceof HTMLElement && isCandidate(element),
+  );
+  return { scope, elements };
+}
+
+export function buildStops(candidates: HTMLElement[], tileOkTarget: TileOkTarget, boxOf: BoxOf = defaultBoxOf): Array<{ stop: Stop; box: Box }> {
+  const placed: Array<{ element: HTMLElement; box: Box }> = [];
+  for (const element of candidates) {
+    const box = element.isConnected ? boxOf(element) : undefined;
+    if (box) {
+      placed.push({ element, box });
+    }
+  }
+
+  const tiles = new Map<HTMLElement, { icon?: HTMLElement; body?: HTMLElement }>();
+  const stops: Array<{ stop: Stop; box: Box }> = [];
+  for (const { element, box } of dropWrappers(placed)) {
+    const tileRole = tilePart(element);
+    if (tileRole) {
+      const entry = tiles.get(tileRole.card) ?? {};
+      entry[tileRole.part] = element;
+      tiles.set(tileRole.card, entry);
+      continue;
+    }
+    stops.push({ stop: { frame: element, tap: element, hold: element }, box });
+  }
+
+  for (const [card, parts] of tiles) {
+    const body = parts.body ?? parts.icon;
+    const icon = parts.icon ?? parts.body;
+    if (!body || !icon) {
+      continue;
+    }
+    const frameBox = boxOf(card) ?? boxOf(body);
+    if (!frameBox) {
+      continue;
+    }
+    stops.push({
+      stop: { frame: card, tap: tileOkTarget === 'icon' ? icon : body, hold: body },
+      box: frameBox,
+    });
+  }
+  return stops;
+}
+
+export function collectStops(root: ParentNode, tileOkTarget: TileOkTarget, boxOf: BoxOf = defaultBoxOf): Array<{ stop: Stop; box: Box }> {
+  return buildStops(collectCandidates(root, boxOf).elements, tileOkTarget, boxOf);
+}
+
+/** Recognizes the icon and the body of a Home Assistant tile card. */
+function tilePart(element: HTMLElement): { card: HTMLElement; part: 'icon' | 'body' } | undefined {
+  if (!actionOptions(element)) {
+    return undefined;
+  }
+  const card = closestComposed(element, 'hui-tile-card');
+  if (!card) {
+    return undefined;
+  }
+  if (closestComposed(element, 'ha-tile-icon')) {
+    return { card, part: 'icon' };
+  }
+  const root = element.getRootNode();
+  if (root instanceof ShadowRoot && root.host.localName === 'ha-tile-container') {
+    return { card, part: 'body' };
+  }
+  return undefined;
+}
+
+export type ActivationResult = 'action' | 'click' | 'none';
+
+/** Fires the same `action` event Home Assistant's own gesture handler fires. */
+export function activate(target: HTMLElement, kind: PressKind): ActivationResult {
+  const options = actionOptions(target);
+  if (options) {
+    if (kind === 'hold' && !options.hasHold) {
+      return 'none';
+    }
+    if (kind === 'tap' && options.hasTap === false) {
+      return 'none';
+    }
+    target.dispatchEvent(new CustomEvent('action', { detail: { action: kind }, bubbles: true, composed: true }));
+    return 'action';
+  }
+  if (kind === 'hold') {
+    return 'none';
+  }
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+    target.focus();
+  }
+  target.click();
+  return 'click';
+}
+
+const CLOSE_LABEL = /close|cerrar|dismiss|cancel|cancelar|back|atr[aá]s|volver/i;
+
+/** Clicks the close control of an open dialog. Returns false if none found. */
+export function closeDialog(dialog: HTMLElement): boolean {
+  const root = dialog.getRootNode();
+  if (root instanceof ShadowRoot && root.host.localName === 'wa-drawer') {
+    // Home Assistant's sidebar drawer; hiding the host keeps its state in sync.
+    (root.host as HTMLElement & { open: boolean }).open = false;
+    return true;
+  }
+  const controls = deepElements(dialog).filter((element): element is HTMLElement => element instanceof HTMLElement);
+  const close = controls.find(
+    (element) =>
+      element.getAttribute('dialogAction') === 'close' ||
+      element.getAttribute('data-dialog') === 'close' ||
+      element.getAttribute('slot') === 'navigationIcon' ||
+      CLOSE_LABEL.test(element.getAttribute('aria-label') ?? element.getAttribute('label') ?? ''),
+  );
+  if (close) {
+    close.click();
+    return true;
+  }
+  if (dialog instanceof HTMLDialogElement) {
+    dialog.close();
+    return true;
+  }
+  return false;
+}
+
+/** The deepest focused element across shadow roots. */
+export function deepActiveElement(doc: Document): Element | null {
+  let active: Element | null = doc.activeElement;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active;
+}
+
+export function isTextEntry(element: Element | null): boolean {
+  if (!element) {
+    return false;
+  }
+  if (element instanceof HTMLTextAreaElement) {
+    return true;
+  }
+  if (element instanceof HTMLInputElement) {
+    return !['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'color', 'file'].includes(element.type);
+  }
+  return (element as HTMLElement).isContentEditable === true;
+}
+
+export function isSlider(element: Element | null): boolean {
+  return !!element && (element.getAttribute('role') === 'slider' || (element instanceof HTMLInputElement && element.type === 'range'));
+}

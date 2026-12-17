@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from 'vitest';
+import { activate, closeDialog, collectStops, type BoxOf } from '../src/dom';
+import type { Box } from '../src/spatial';
+
+const boxes = new Map<Element, Box>();
+const boxOf: BoxOf = (element) => boxes.get(element);
+const place = <T extends Element>(element: T, left: number, top: number, width: number, height: number): T => {
+  boxes.set(element, { left, top, right: left + width, bottom: top + height });
+  return element;
+};
+
+function withActionHandler<T extends HTMLElement>(element: T, options: Record<string, unknown> = {}): T {
+  (element as unknown as { actionHandler: unknown }).actionHandler = { options };
+  return element;
+}
+
+/** Mirrors the Home Assistant tile card's shadow structure. */
+function buildTile(hasHold: boolean) {
+  const card = place(document.createElement('hui-tile-card'), 0, 0, 300, 80);
+  const cardRoot = card.attachShadow({ mode: 'open' });
+  const container = document.createElement('ha-tile-container');
+  cardRoot.appendChild(container);
+  const containerRoot = container.attachShadow({ mode: 'open' });
+  const body = place(withActionHandler(document.createElement('div'), { hasHold }), 0, 0, 300, 80);
+  const slot = document.createElement('slot');
+  slot.name = 'icon';
+  containerRoot.append(body, slot);
+  const icon = document.createElement('ha-tile-icon');
+  icon.slot = 'icon';
+  container.appendChild(icon);
+  const iconInner = place(withActionHandler(document.createElement('div')), 10, 20, 40, 40);
+  icon.attachShadow({ mode: 'open' }).appendChild(iconInner);
+  document.body.appendChild(card);
+  return { card, body, iconInner };
+}
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+  boxes.clear();
+});
+
+describe('collectStops', () => {
+  it('walks ancestors once per candidate rather than comparing every pair on a large dashboard', () => {
+    let visits = 0;
+    for (let i = 0; i < 100; i++) {
+      const button = place(document.createElement('button'), i * 50, 0, 40, 40);
+      Object.defineProperty(button, 'assignedSlot', { get() { visits++; return null; } });
+      document.body.appendChild(button);
+    }
+    expect(collectStops(document, 'icon', boxOf)).toHaveLength(100);
+    expect(visits).toBeLessThan(500);
+  });
+
+  it('turns a tile card into one stop: OK taps the icon, hold uses the card', () => {
+    const tile = buildTile(true);
+    const [entry, ...rest] = collectStops(document, 'icon', boxOf);
+    expect(rest).toHaveLength(0);
+    expect(entry.stop).toEqual({ frame: tile.card, tap: tile.iconInner, hold: tile.body });
+    expect(collectStops(document, 'card', boxOf)[0].stop.tap).toBe(tile.body);
+  });
+
+  it('merges a button host with its inner button and keeps navigation inside an open dialog', () => {
+    const host = place(document.createElement('ha-icon-button'), 400, 0, 48, 48);
+    host.tabIndex = 0;
+    const inner = place(document.createElement('button'), 400, 0, 48, 48);
+    host.attachShadow({ mode: 'open' }).appendChild(inner);
+    document.body.appendChild(host);
+    expect(collectStops(document, 'icon', boxOf).map((entry) => entry.stop.tap)).toEqual([inner]);
+
+    const dialog = place(document.createElement('div'), 100, 100, 400, 300);
+    dialog.setAttribute('role', 'dialog');
+    const confirm = place(document.createElement('button'), 120, 320, 100, 40);
+    dialog.appendChild(confirm);
+    document.body.appendChild(dialog);
+    expect(collectStops(document, 'icon', boxOf).map((entry) => entry.stop.tap)).toEqual([confirm]);
+  });
+});
+
+describe('activate', () => {
+  it('fires Home Assistant action events and skips a hold the card does not define', () => {
+    const withHold = buildTile(true);
+    const actions: string[] = [];
+    withHold.card.addEventListener('action', (event) => actions.push((event as CustomEvent).detail.action));
+    expect(activate(withHold.iconInner, 'tap')).toBe('action');
+    expect(activate(withHold.body, 'hold')).toBe('action');
+    expect(actions).toEqual(['tap', 'hold']);
+
+    const withoutHold = buildTile(false);
+    expect(activate(withoutHold.body, 'hold')).toBe('none');
+  });
+});
+
+/** Mirrors Home Assistant's modal sidebar: a wa-drawer dialog that slots the ha-sidebar from the light DOM. */
+function buildOpenDrawer() {
+  const background = place(document.createElement('button'), 600, 0, 40, 40);
+  const drawer = document.createElement('wa-drawer') as HTMLElement & { open: boolean };
+  drawer.open = true;
+  const dialog = place(document.createElement('dialog'), 0, 0, 256, 1000);
+  dialog.setAttribute('open', '');
+  dialog.appendChild(document.createElement('slot'));
+  drawer.attachShadow({ mode: 'open' }).appendChild(dialog);
+  const sidebar = document.createElement('ha-sidebar');
+  drawer.appendChild(sidebar);
+  const links = ['/lovelace', '/energy'].map((href, index) => {
+    const link = place(document.createElement('a'), 0, 100 + index * 50, 256, 48);
+    link.href = href;
+    return link;
+  });
+  sidebar.attachShadow({ mode: 'open' }).append(...links);
+  document.body.append(background, drawer);
+  return { drawer, links };
+}
+
+describe('sidebar drawer', () => {
+  it('scopes stops to the slotted sidebar while the modal drawer is open', () => {
+    const { links } = buildOpenDrawer();
+    expect(collectStops(document, 'icon', boxOf).map(({ stop }) => stop.tap)).toEqual(links);
+  });
+
+  it('closes the drawer through its host so Home Assistant stays in sync', () => {
+    const { drawer } = buildOpenDrawer();
+    const dialog = drawer.shadowRoot!.querySelector('dialog')!;
+    expect(closeDialog(dialog)).toBe(true);
+    expect(drawer.open).toBe(false);
+  });
+});

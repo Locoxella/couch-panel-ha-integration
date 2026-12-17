@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Couch Panel",
+        "description": "Permite que las apps de TV Couch Panel de tu red muestren tus paneles y se controlen con el control remoto. El inicio de sesión sigue usando tu cuenta normal de Home Assistant."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Couch Panel ya está configurado."
+    }
+  }
+}

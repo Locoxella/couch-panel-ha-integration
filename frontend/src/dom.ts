@@ -91,12 +91,22 @@ function actionOptions(element: Element): ActionHandlerOptions | undefined {
   return handler ? handler.options ?? {} : undefined;
 }
 
+/** Custom cards such as Alarmo's mode bar use plain divs with a click listener and a pointer cursor. */
+const CLICKABLE_CLASS_SELECTOR = '[class~="button"], [class~="btn"], [class~="clickable"]';
+
 function isCandidate(element: Element): boolean {
   const options = actionOptions(element);
   if (options) {
     return !options.disabled;
   }
-  return element.matches(INTERACTIVE_SELECTOR);
+  if (element.matches(INTERACTIVE_SELECTOR)) {
+    return true;
+  }
+  return (
+    element.matches(CLICKABLE_CLASS_SELECTOR) &&
+    !element.hasAttribute('disabled') &&
+    window.getComputedStyle(element).cursor === 'pointer'
+  );
 }
 
 const SKIPPED_SUBTREES = new Set(['svg', 'style', 'script', 'template', 'ha-svg-icon']);
@@ -241,10 +251,35 @@ function tilePart(element: HTMLElement): { card: HTMLElement; part: 'icon' | 'bo
   return undefined;
 }
 
-export type ActivationResult = 'action' | 'click' | 'none';
+export type ActivationResult = 'action' | 'click' | 'navigate' | 'none';
+
+/** The URL of a dashboard view tab, the same one Home Assistant's view tab bar navigates to. */
+export function viewTabUrl(tab: Element, loc: Location = window.location): string | undefined {
+  const path = tab.localName === 'ha-tab-group-tab' ? tab.getAttribute('data-path') : null;
+  if (path === null || !closestComposed(tab, 'hui-root')) {
+    return undefined;
+  }
+  const dashboard = loc.pathname.split('/')[1];
+  return dashboard ? `/${dashboard}/${path}${loc.search}` : undefined;
+}
+
+/** Same steps as Home Assistant's navigate(): push the entry with its `from` path, then announce it. */
+export function navigateTo(url: string): void {
+  if (`${location.pathname}${location.search}` === url) {
+    return;
+  }
+  window.history.pushState({ from: location.pathname }, '', url);
+  window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
+}
 
 /** Fires the same `action` event Home Assistant's own gesture handler fires. */
 export function activate(target: HTMLElement, kind: PressKind): ActivationResult {
+  const tabUrl = kind === 'tap' ? viewTabUrl(target) : undefined;
+  if (tabUrl) {
+    // Clicking the tab only moves its indicator on the TV's legacy frontend build; route like the tab bar does.
+    navigateTo(tabUrl);
+    return 'navigate';
+  }
   const options = actionOptions(target);
   if (options) {
     if (kind === 'hold' && !options.hasHold) {
@@ -268,6 +303,28 @@ export function activate(target: HTMLElement, kind: PressKind): ActivationResult
 
 const CLOSE_LABEL = /close|cerrar|dismiss|cancel|cancelar|back|atr[aá]s|volver/i;
 
+export function isCloseControl(element: Element): boolean {
+  return (
+    element.getAttribute('dialogAction') === 'close' ||
+    element.getAttribute('data-dialog') === 'close' ||
+    element.getAttribute('slot') === 'navigationIcon' ||
+    CLOSE_LABEL.test(element.getAttribute('aria-label') ?? element.getAttribute('label') ?? '')
+  );
+}
+
+/**
+ * The open native dialog containing an element. Modal dialogs render in the browser's top layer,
+ * above any z-index, so the focus ring has to live inside them to stay visible.
+ */
+export function topLayerHost(element: Element): HTMLDialogElement | undefined {
+  for (let current: Element | null = element; current; current = composedParent(current)) {
+    if (current instanceof HTMLDialogElement && current.open) {
+      return current;
+    }
+  }
+  return undefined;
+}
+
 /** Clicks the close control of an open dialog. Returns false if none found. */
 export function closeDialog(dialog: HTMLElement): boolean {
   const root = dialog.getRootNode();
@@ -276,14 +333,14 @@ export function closeDialog(dialog: HTMLElement): boolean {
     (root.host as HTMLElement & { open: boolean }).open = false;
     return true;
   }
-  const controls = deepElements(dialog).filter((element): element is HTMLElement => element instanceof HTMLElement);
-  const close = controls.find(
-    (element) =>
-      element.getAttribute('dialogAction') === 'close' ||
-      element.getAttribute('data-dialog') === 'close' ||
-      element.getAttribute('slot') === 'navigationIcon' ||
-      CLOSE_LABEL.test(element.getAttribute('aria-label') ?? element.getAttribute('label') ?? ''),
-  );
+  const owner = root instanceof ShadowRoot ? (root.host as HTMLElement & { requestClose?: (source: Element) => unknown }) : undefined;
+  if (owner?.localName === 'wa-dialog' && typeof owner.requestClose === 'function') {
+    // Same path as Escape: Home Assistant hears wa-hide and clears its dialog state and history entry.
+    void owner.requestClose(dialog);
+    return true;
+  }
+  const controls = deepElements(dialog, true).filter((element): element is HTMLElement => element instanceof HTMLElement);
+  const close = controls.find(isCloseControl);
   if (close) {
     close.click();
     return true;

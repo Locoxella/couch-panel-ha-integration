@@ -769,7 +769,7 @@ wheels = [
 
 [[package]]
 name = "couch-panel-ha-integration"
-version = "0.3.1"
+version = "0.3.2"
 source = { virtual = "." }
 
 [package.dev-dependencies]

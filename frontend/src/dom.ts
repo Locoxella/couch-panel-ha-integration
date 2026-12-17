@@ -19,6 +19,8 @@ export interface Stop {
   frame: HTMLElement;
   tap: HTMLElement;
   hold: HTMLElement;
+  /** Tapped instead when `hold` defines no hold action: the other half of a tile card. */
+  holdTap?: HTMLElement;
 }
 
 export type BoxOf = (element: Element) => Box | undefined;
@@ -201,6 +203,9 @@ export function buildStops(candidates: HTMLElement[], tileOkTarget: TileOkTarget
   const stops: Array<{ stop: Stop; box: Box }> = [];
   for (const { element, box } of dropWrappers(placed)) {
     const tileRole = tilePart(element);
+    if (tileRole === 'inside-icon') {
+      continue;
+    }
     if (tileRole) {
       const entry = tiles.get(tileRole.card) ?? {};
       entry[tileRole.part] = element;
@@ -220,8 +225,10 @@ export function buildStops(candidates: HTMLElement[], tileOkTarget: TileOkTarget
     if (!frameBox) {
       continue;
     }
+    const tap = tileOkTarget === 'icon' ? icon : body;
+    const other = tap === icon ? body : icon;
     stops.push({
-      stop: { frame: card, tap: tileOkTarget === 'icon' ? icon : body, hold: body },
+      stop: { frame: card, tap, hold: body, ...(other !== tap ? { holdTap: other } : {}) },
       box: frameBox,
     });
   }
@@ -232,16 +239,18 @@ export function collectStops(root: ParentNode, tileOkTarget: TileOkTarget, boxOf
   return buildStops(collectCandidates(root, boxOf).elements, tileOkTarget, boxOf);
 }
 
-/** Recognizes the icon and the body of a Home Assistant tile card. */
-function tilePart(element: HTMLElement): { card: HTMLElement; part: 'icon' | 'body' } | undefined {
-  if (!actionOptions(element)) {
-    return undefined;
-  }
+/** Recognizes the icon and the body of a Home Assistant tile card, and elements nested in the icon. */
+function tilePart(element: HTMLElement): { card: HTMLElement; part: 'icon' | 'body' } | 'inside-icon' | undefined {
   const card = closestComposed(element, 'hui-tile-card');
   if (!card) {
     return undefined;
   }
-  if (closestComposed(element, 'ha-tile-icon')) {
+  const icon = closestComposed(element, 'ha-tile-icon');
+  if (!actionOptions(element)) {
+    // Newer frontends render a role="button" div inside ha-tile-icon, which owns the handler; it is not a stop of its own.
+    return icon ? 'inside-icon' : undefined;
+  }
+  if (icon) {
     return { card, part: 'icon' };
   }
   const root = element.getRootNode();
@@ -299,6 +308,18 @@ export function activate(target: HTMLElement, kind: PressKind): ActivationResult
   }
   target.click();
   return 'click';
+}
+
+/**
+ * Runs a remote press on a stop. Tiles have no hold action by default, so holding OK falls back to
+ * the tile's other tap: the card (more info) when OK taps the icon, or the icon (toggle) otherwise.
+ */
+export function pressStop(stop: Stop, kind: PressKind): ActivationResult {
+  if (kind === 'tap') {
+    return activate(stop.tap, 'tap');
+  }
+  const outcome = activate(stop.hold, 'hold');
+  return outcome === 'none' && stop.holdTap ? activate(stop.holdTap, 'tap') : outcome;
 }
 
 const CLOSE_LABEL = /close|cerrar|dismiss|cancel|cancelar|back|atr[aá]s|volver/i;

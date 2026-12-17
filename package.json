@@ -1,6 +1,6 @@
 {
   "name": "couch-panel-ha-integration",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Home Assistant companion integration for Couch Panel TV apps: viewer page and remote-control overlay.",

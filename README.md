@@ -1,5 +1,7 @@
 # Couch Panel for Home Assistant
 
+![Couch Panel icon](custom_components/couch_panel/brand/icon.png)
+
 Companion integration for the Couch Panel TV app. It lets a TV show a Home
 Assistant dashboard and drive it with the TV remote: the arrow keys move between
 buttons and tiles, a short OK press taps, and holding OK runs the hold action.
@@ -86,3 +88,17 @@ Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Couch Panel is an independent project and is not affiliated with, endorsed by,
 or sponsored by Home Assistant, the Open Home Foundation, or Samsung.
+
+## Icon
+
+The icon is in `custom_components/couch_panel/brand/`, which Home Assistant
+2026.3 and later use for custom integrations. Its source is
+[`assets/icon.svg`](assets/icon.svg); regenerate the PNGs with:
+
+```bash
+cd custom_components/couch_panel/brand
+for size in 256:icon 512:icon@2x; do
+  magick -background none -density 300 ../../../assets/icon.svg \
+    -resize "${size%%:*}x${size%%:*}" -depth 8 -strip "${size#*:}.png"
+done
+```

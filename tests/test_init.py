@@ -33,7 +33,7 @@ async def test_manifest_is_public_and_versioned(
     assert body == {
         "name": "Couch Panel",
         "domain": DOMAIN,
-        "version": "0.2.1",
+        "version": "0.3.0",
         "api": 1,
         "ready": True,
         "viewer": VIEWER_PATH,

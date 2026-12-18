@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
-import { activate, closeDialog, collectStops, pressStop, topLayerHost, type BoxOf } from '../src/dom';
+import { activate, closeDialog, collectStops, defaultBoxOf, pressStop, resetClipCache, topLayerHost, type BoxOf } from '../src/dom';
 import type { Box } from '../src/spatial';
 
 const boxes = new Map<Element, Box>();
@@ -86,6 +86,48 @@ describe('collectStops', () => {
     dialog.appendChild(confirm);
     document.body.appendChild(dialog);
     expect(collectStops(document, 'icon', boxOf).map((entry) => entry.stop.tap)).toEqual([confirm]);
+  });
+});
+
+describe('defaultBoxOf', () => {
+  const rect = (element: Element, left: number, top: number, width: number, height: number) => {
+    element.getBoundingClientRect = () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON() {} });
+  };
+
+  beforeEach(() => resetClipCache());
+
+  it('frames an oversized picture-elements overlay by the card that clips it', () => {
+    // Mirrors an `image` element at 200% size, centred on the card's corner, inside ha-card's shadow root.
+    const card = document.createElement('ha-card');
+    card.style.overflow = 'hidden';
+    rect(card, 500, 100, 300, 200);
+    const overlay = document.createElement('hui-image-element');
+    rect(overlay, 350, 0, 600, 400);
+    card.attachShadow({ mode: 'open' }).appendChild(overlay);
+    document.body.appendChild(card);
+    expect(defaultBoxOf(overlay)).toEqual({ left: 500, top: 100, right: 800, bottom: 300 });
+  });
+
+  it('keeps stops inside a scroll container reachable when they are scrolled out of view', () => {
+    const scroller = document.createElement('div');
+    scroller.style.overflow = 'auto';
+    rect(scroller, 0, 0, 300, 200);
+    const button = document.createElement('button');
+    rect(button, 0, 400, 100, 40);
+    scroller.appendChild(button);
+    document.body.appendChild(scroller);
+    expect(defaultBoxOf(button)).toEqual({ left: 0, top: 400, right: 100, bottom: 440 });
+  });
+
+  it('drops content that a hidden-overflow ancestor clips away entirely', () => {
+    const collapsed = document.createElement('div');
+    collapsed.style.overflow = 'hidden';
+    rect(collapsed, 0, 0, 300, 0);
+    const button = document.createElement('button');
+    rect(button, 0, 0, 100, 40);
+    collapsed.appendChild(button);
+    document.body.appendChild(collapsed);
+    expect(defaultBoxOf(button)).toBeUndefined();
   });
 });
 

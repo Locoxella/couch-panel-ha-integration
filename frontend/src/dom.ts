@@ -46,6 +46,60 @@ const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [role="alertdialog"], ha
 
 const MIN_SIZE = 4;
 
+const CLIPPING_OVERFLOW = new Set(['hidden', 'clip']);
+
+interface Clipper {
+  element: Element;
+  x: boolean;
+  y: boolean;
+}
+
+/** Ancestors that clip an element's overflow; cached because the walk calls getComputedStyle per level. */
+let clippers = new WeakMap<Element, Clipper[]>();
+
+/** Forgets cached clipping ancestors, for example after the page re-renders. */
+export function resetClipCache(): void {
+  clippers = new WeakMap();
+}
+
+function clippingAncestors(element: Element): Clipper[] {
+  const cached = clippers.get(element);
+  if (cached) return cached;
+  const result: Clipper[] = [];
+  for (let parent = composedParent(element); parent; parent = composedParent(parent)) {
+    const style = window.getComputedStyle(parent);
+    const x = CLIPPING_OVERFLOW.has(style.overflowX);
+    const y = CLIPPING_OVERFLOW.has(style.overflowY);
+    if (x || y) result.push({ element: parent, x, y });
+  }
+  clippers.set(element, result);
+  return result;
+}
+
+/**
+ * Trims a box to what its overflow:hidden ancestors let through, so oversized content (such as a
+ * picture-elements overlay larger than its card) is framed by the card that actually shows it.
+ * Scroll containers are left alone so off-screen stops stay reachable.
+ */
+export function clipBox(element: Element, box: Box): Box | undefined {
+  const clipped = { ...box };
+  for (const { element: clipper, x, y } of clippingAncestors(element)) {
+    const rect = clipper.getBoundingClientRect();
+    if (x) {
+      clipped.left = Math.max(clipped.left, rect.left);
+      clipped.right = Math.min(clipped.right, rect.right);
+    }
+    if (y) {
+      clipped.top = Math.max(clipped.top, rect.top);
+      clipped.bottom = Math.min(clipped.bottom, rect.bottom);
+    }
+  }
+  if (clipped.right - clipped.left < MIN_SIZE || clipped.bottom - clipped.top < MIN_SIZE) {
+    return undefined;
+  }
+  return clipped;
+}
+
 export function defaultBoxOf(element: Element): Box | undefined {
   const rect = element.getBoundingClientRect();
   if (rect.width < MIN_SIZE || rect.height < MIN_SIZE) {
@@ -55,7 +109,7 @@ export function defaultBoxOf(element: Element): Box | undefined {
   if (style.visibility === 'hidden' || style.pointerEvents === 'none' || Number(style.opacity) === 0) {
     return undefined;
   }
-  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+  return clipBox(element, { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
 }
 
 /** The parent across shadow boundaries (and slot assignments). */
@@ -182,6 +236,7 @@ export interface Candidates {
 }
 
 export function collectCandidates(root: ParentNode, boxOf: BoxOf = defaultBoxOf): Candidates {
+  resetClipCache();
   const dialog = findOpenDialog(root, boxOf);
   const scope = dialog ?? root;
   const elements = deepElements(scope, !!dialog).filter(

@@ -393,7 +393,7 @@ class Bridge implements CouchPanelApi {
     } catch {
       // Some custom elements throw on focus; the ring still marks the stop.
     }
-    this.ring.show(defaultBoxOf(stop.frame));
+    this.ring.show(defaultBoxOf(stop.frame), true);
   }
 
   private trackRing(): void {

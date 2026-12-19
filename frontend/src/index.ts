@@ -86,6 +86,35 @@ const OVERLAY_TAGS = new Set(['wa-dialog', 'wa-drawer']);
 const isAuthPage = window.location.pathname.startsWith('/auth/');
 const diagnostics = isAuthPage ? undefined : buildDiagnostics('bridge');
 
+/** The custom element that renders an element, such as hui-image-element for a picture-elements image. */
+function hostName(element: Element): string | undefined {
+  const root = element.getRootNode();
+  return root instanceof ShadowRoot ? root.host.localName : undefined;
+}
+
+type ActionConfig = Record<string, { action?: string; navigation_path?: string } | undefined>;
+
+/**
+ * Describes a gesture from Home Assistant's action handler (remote or pointer) and the action the
+ * tapped element has configured. Newer frontends run element actions directly, without a
+ * `hass-action` event, so the element's own config is the only place to read them.
+ */
+function describeGesture(event: Event): Record<string, string | undefined> {
+  const gesture = (event as CustomEvent<{ action?: string }>).detail?.action;
+  const source = event.composedPath()[0];
+  const owner = source instanceof Element ? source.getRootNode() : undefined;
+  const element = owner instanceof ShadowRoot ? owner.host : source instanceof Element ? source : undefined;
+  const config = (element as (Element & { _config?: ActionConfig; config?: ActionConfig }) | undefined);
+  const configured = gesture ? (config?._config ?? config?.config)?.[`${gesture}_action`] : undefined;
+  return {
+    gesture,
+    element: element?.localName,
+    action: configured?.action,
+    navigate: configured?.navigation_path,
+    path: location.pathname,
+  };
+}
+
 function host(): CouchPanelHost | undefined {
   try {
     return window.parent !== window ? window.parent.__couchPanelHost : undefined;
@@ -126,7 +155,14 @@ class Bridge implements CouchPanelApi {
           return;
         }
         const outcome = pressStop(stop, kind);
-        diagnostics?.report('press', { kind, outcome, target: stop.tap.tagName.toLowerCase(), path: location.pathname });
+        diagnostics?.report('press', {
+          kind,
+          outcome,
+          target: stop.tap.tagName.toLowerCase(),
+          card: hostName(stop.tap),
+          role: stop.tap.getAttribute('role') ?? undefined,
+          path: location.pathname,
+        });
         if (outcome === 'none') {
           this.ring.nothingToDo();
         }
@@ -156,6 +192,10 @@ class Bridge implements CouchPanelApi {
       this.scheduleCompatScans();
       window.addEventListener('location-changed', () => this.onLocationChanged());
       window.addEventListener('popstate', () => this.onLocationChanged());
+    }
+    if (diagnostics?.enabled) {
+      // Every gesture Home Assistant receives, from the remote or a pointer, to explain presses that seem to do nothing.
+      window.addEventListener('action', (event) => diagnostics.report('gesture', describeGesture(event)), true);
     }
     diagnostics?.report('bridge-start', { path: location.pathname, mode: config.mode, tileOkTarget: config.tileOkTarget });
   }
@@ -463,6 +503,7 @@ class Bridge implements CouchPanelApi {
   }
 
   private onLocationChanged(): void {
+    diagnostics?.report('location', { path: location.pathname });
     const onTab = !!this.current && !!viewTabUrl(this.current.frame);
     this.current = undefined;
     if (onTab) {
@@ -474,7 +515,7 @@ class Bridge implements CouchPanelApi {
     if (this.config.mode !== 'kiosk' || kioskAllows(this.config.startPath, location.pathname)) {
       return;
     }
-    diagnostics?.report('kiosk-redirect', { from: location.pathname });
+    diagnostics?.report('kiosk-redirect', { from: location.pathname, startPath: this.config.startPath });
     window.history.replaceState(null, '', this.config.startPath);
     window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: true } }));
   }
